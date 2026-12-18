@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Staff Attendance</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #f4f6f8;
+      padding: 16px;
+    }
+    .card {
+      width: 100%;
+      max-width: 380px;
+      background: #fff;
+      padding: 24px;
+      border-radius: 12px;
+      box-shadow: 0 4px 16px rgba(0,0,0,0.08);
+    }
+    h2 { margin: 0 0 18px; font-size: 20px; color: #111; }
+    label { display: block; font-size: 13px; font-weight: 600; color: #333; margin: 14px 0 6px; }
+    input, button {
+      width: 100%;
+      padding: 11px 12px;
+      border-radius: 8px;
+      font-size: 14px;
+    }
+    input { border: 1px solid #ccc; }
+    input:disabled { background: #f0f0f0; cursor: not-allowed; }
+    button {
+      border: none;
+      font-weight: 600;
+      cursor: pointer;
+      margin-top: 12px;
+    }
+    #locBtn { background: #1a73e8; color: #fff; margin-top: 0; }
+    #submitBtn { background: #188038; color: #fff; }
+    #submitBtn:disabled { background: #9aa0a6; cursor: not-allowed; }
+    .status { font-size: 13px; margin-top: 8px; color: #444; word-break: break-word; }
+    .ok { color: #188038; }
+    .err { color: #d93025; }
+    fieldset { border: none; padding: 0; margin: 0; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>Staff Attendance</h2>
+
+    <!-- Step 1: Capture Location -->
+    <button type="button" id="locBtn">Capture Location</button>
+    <div id="locStatus" class="status">Location is required before entering details.</div>
+
+    <!-- Step 2: PF Number & Staff Name (Locked until location is captured) -->
+    <form id="attendanceForm">
+      <fieldset id="staffFields" disabled>
+        <label for="pfNumber">PF Number</label>
+        <input type="text" id="pfNumber" required placeholder="Enter PF Number" />
+
+        <label for="staffName">Staff Name</label>
+        <input type="text" id="staffName" required placeholder="Enter Staff Name" />
+
+        <button type="submit" id="submitBtn">Submit Attendance</button>
+      </fieldset>
+    </form>
+
+    <div id="formStatus" class="status"></div>
+  </div>
+
+  <script>
+    const GOOGLE_FORM_URL =
+      "https://docs.google.com/forms/d/e/1FAIpQLSdVGkcfPNsTa9ayi51uvykMkHxX9KYREmVRZ9DkFsr_U3qvMQ/formResponse";
+    const ENTRY_LOCATION = "entry.1922444656";
+    const ENTRY_PF_NUMBER = "entry.1197361254";
+    const ENTRY_NAME = "entry.1691145797";
+
+    let capturedLocation = "";
+
+    const locBtn = document.getElementById("locBtn");
+    const locStatus = document.getElementById("locStatus");
+    const staffFields = document.getElementById("staffFields");
+    const attendanceForm = document.getElementById("attendanceForm");
+    const formStatus = document.getElementById("formStatus");
+    const submitBtn = document.getElementById("submitBtn");
+
+    function isSecureContextForGeo() {
+      return window.isSecureContext ||
+        location.hostname === "localhost" ||
+        location.hostname === "127.0.0.1";
+    }
+
+    function getPosition(options) {
+      return new Promise((resolve, reject) => {
+        navigator.geolocation.getCurrentPosition(resolve, reject, options);
+      });
+    }
+
+    function formatGeoError(err) {
+      const reasons = {
+        1: "Permission denied (allow Location in browser & OS settings).",
+        2: "Position unavailable (check Wi-Fi/GPS/Windows Location services).",
+        3: "Location request timed out."
+      };
+      const base = reasons[err.code] || "Unable to capture location.";
+      return `${base} [code ${err.code}${err.message ? `: ${err.message}` : ""}]`;
+    }
+
+    console.log("[Google Form] Ready:", {
+      protocol: location.protocol,
+      secureContext: isSecureContextForGeo(),
+      endpoint: GOOGLE_FORM_URL
+    });
+
+    locBtn.addEventListener("click", async () => {
+      if (!navigator.geolocation) {
+        locStatus.textContent = "Geolocation is not supported by this browser.";
+        locStatus.className = "status err";
+        return;
+      }
+
+      if (!isSecureContextForGeo()) {
+        locStatus.textContent =
+          `Blocked by browser: current URL uses "${location.protocol}". Open via http://localhost or https://.`;
+        locStatus.className = "status err";
+        console.error("[Geo] Insecure context:", location.href);
+        return;
+      }
+
+      locBtn.disabled = true;
+      locStatus.textContent = "Capturing location...";
+      locStatus.className = "status";
+
+      try {
+        let pos;
+        try {
+          pos = await getPosition({ enableHighAccuracy: true, timeout: 8000, maximumAge: 0 });
+        } catch (highAccErr) {
+          console.warn("[Geo] High accuracy failed, retrying standard accuracy:", highAccErr);
+          pos = await getPosition({ enableHighAccuracy: false, timeout: 15000, maximumAge: 60000 });
+        }
+
+        const lat = pos.coords.latitude.toFixed(6);
+        const lng = pos.coords.longitude.toFixed(6);
+        capturedLocation = `${lat}, ${lng}`;
+        console.log("[Geo] Captured:", { lat, lng, accuracyMeters: pos.coords.accuracy });
+
+        locStatus.textContent = `Location captured: ${capturedLocation} (±${Math.round(pos.coords.accuracy)}m)`;
+        locStatus.className = "status ok";
+        staffFields.disabled = false;
+      } catch (err) {
+        console.error("[Geo] Failed:", err);
+        locStatus.textContent = formatGeoError(err);
+        locStatus.className = "status err";
+        staffFields.disabled = true;
+      } finally {
+        locBtn.disabled = false;
+      }
+    });
+
+    attendanceForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!capturedLocation) return;
+
+      const payload = new URLSearchParams();
+      payload.append(ENTRY_LOCATION, capturedLocation);
+      payload.append(ENTRY_PF_NUMBER, document.getElementById("pfNumber").value.trim());
+      payload.append(ENTRY_NAME, document.getElementById("staffName").value.trim());
+
+      submitBtn.disabled = true;
+      formStatus.textContent = "Submitting...";
+      formStatus.className = "status";
+
+      try {
+        const res = await fetch(GOOGLE_FORM_URL, {
+          method: "POST",
+          mode: "no-cors",
+          headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
+          body: payload.toString()
+        });
+
+        console.log("[Google Form] Connected & request sent.", {
+          endpoint: GOOGLE_FORM_URL,
+          responseType: res.type,
+          fields: Object.fromEntries(payload.entries())
+        });
+
+        formStatus.textContent = "Attendance submitted successfully.";
+        formStatus.className = "status ok";
+        attendanceForm.reset();
+        capturedLocation = "";
+        staffFields.disabled = true;
+        locStatus.textContent = "Location is required before entering details.";
+        locStatus.className = "status";
+      } catch (err) {
+        console.error("[Google Form] Submission failed:", err);
+        formStatus.textContent = "Submission failed. Please try again.";
+        formStatus.className = "status err";
+      } finally {
+        submitBtn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
